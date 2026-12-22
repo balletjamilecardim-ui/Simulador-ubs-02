@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ClinicalCase, NpcId } from '@/types';
 import { ANAMNESIS_CATEGORIES, MICROAREAS, NO_ANSWERS, PHYSICAL_SYSTEMS } from '@/types';
 import {
@@ -79,14 +79,34 @@ export default function RecordModal({ kase, onTeamBlockOpen, onClose, onFinish }
 
   const openTeamBlock = (id: string, npc: NpcId) => {
     if (openBlocks.has(id)) return;
-    setOpenBlocks((prev) => new Set(prev).add(id));
+    const nextBlocks = new Set(openBlocks).add(id);
+    setOpenBlocks(nextBlocks);
     onTeamBlockOpen(npc);
+    // medalhinha: feedback ao consultar um profissional da equipe
+    const required = ['triagem', 'acs', ...(kase.dental ? ['dental'] : [])];
+    const heardAllNow = required.every((b) => nextBlocks.has(b));
+    showMedalToast(
+      'gold',
+      heardAllNow
+        ? TEAMWORK_CONGRATS_MSG
+        : 'Você consultou um profissional da equipe. Isso vale pontos para a medalha Trabalho em Equipe!',
+    );
   };
-  const [diagTries, setDiagTries] = useState(0);
-  const MAX_TRIES = 3;
   const [orientPick, setOrientPick] = useState<number | null>(null);
   const [teamBlockNotice, setTeamBlockNotice] = useState<string | null>(null);
   const [penaltyNotice, setPenaltyNotice] = useState<string[]>([]);
+
+  // medalhinha flutuante: mensagem rápida estilo medalha (equipe ou erro)
+  const [medalToast, setMedalToast] = useState<{ tone: 'gold' | 'rose'; text: string } | null>(null);
+  const medalTimer = useRef<number | null>(null);
+  const showMedalToast = (tone: 'gold' | 'rose', text: string) => {
+    setMedalToast({ tone, text });
+    if (medalTimer.current) window.clearTimeout(medalTimer.current);
+    medalTimer.current = window.setTimeout(() => setMedalToast(null), 4200);
+  };
+  useEffect(() => () => {
+    if (medalTimer.current) window.clearTimeout(medalTimer.current);
+  }, []);
 
   // mensagens e regras da medalha Trabalho em Equipe
   const TEAMWORK_BLOCK_MSG = 'Sabia que existem outras salas além da sua? Os profissionais lá dentro até respondem quando você chama e sabem acolher e resolver problemas. Volte e peça ajuda!';
@@ -104,9 +124,7 @@ export default function RecordModal({ kase, onTeamBlockOpen, onClose, onFinish }
     return kase.diagnosis.map((d, i) => ({ i, text: d.text })).filter((d) => d.text.toLowerCase().includes(q));
   }, [diagSearch, kase.diagnosis]);
 
-  const triesLeft = MAX_TRIES - diagTries;
-  const diagFailed = diagPick !== null && !kase.diagnosis[diagPick].correct && triesLeft <= 0;
-  const diagResolved = diagPick !== null && (kase.diagnosis[diagPick].correct || diagFailed);
+  const diagResolved = diagPick !== null;
 
   const filteredCats = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -194,19 +212,13 @@ export default function RecordModal({ kase, onTeamBlockOpen, onClose, onFinish }
   const diseaseExplain = kase.diagnosis.find((d) => d.correct)?.feedback ?? '';
 
   const pickDiagnosis = (i: number) => {
-    if (diagResolved) return;
+    if (diagPick !== null) return;
     setDiagPick(i);
     if (!kase.diagnosis[i].correct) {
-      setDiagTries((t) => {
-        const next = t + 1;
-        if (next >= MAX_TRIES) {
-          setDiagPick(correctIdx);
-          // desconto único por decisão: diagnóstico incorreto
-          setScore((s) => Math.max(0, s - 30));
-          setPenaltyNotice((p) => [...p, 'Diagnóstico incorreto: -30 pontos.']);
-        }
-        return next;
-      });
+      // desconto único, sem segundas tentativas: diagnóstico incorreto
+      setScore((s) => Math.max(0, s - 30));
+      setPenaltyNotice((p) => [...p, 'Diagnóstico incorreto: -30 pontos.']);
+      showMedalToast('rose', 'Diagnóstico incorreto: -30 pontos.');
     }
   };
 
@@ -217,6 +229,7 @@ export default function RecordModal({ kase, onTeamBlockOpen, onClose, onFinish }
       // desconto único por decisão: conduta incorreta
       setScore((s) => Math.max(0, s - 30));
       setPenaltyNotice((p) => [...p, 'Conduta incorreta: -30 pontos.']);
+      showMedalToast('rose', 'Conduta incorreta: -30 pontos.');
     }
   };
 
@@ -269,6 +282,25 @@ export default function RecordModal({ kase, onTeamBlockOpen, onClose, onFinish }
             );
           })}
         </div>
+
+        {/* medalhinha flutuante (equipe ou erro) */}
+        {medalToast && (
+          <div className="pointer-events-none fixed left-1/2 top-6 z-[60] -translate-x-1/2 px-2">
+            <div
+              className={`flex items-start gap-3 rounded-full py-2.5 pl-3 pr-5 shadow-2xl ring-2 ${
+                medalToast.tone === 'gold' ? 'bg-gradient-to-r from-amber-100 to-yellow-50 ring-amber-400' : 'bg-gradient-to-r from-rose-100 to-red-50 ring-rose-400'
+              }`}>
+              <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white shadow ${
+                medalToast.tone === 'gold' ? 'bg-gradient-to-br from-amber-300 to-yellow-500' : 'bg-gradient-to-br from-rose-400 to-red-500'
+              }`}>
+                {medalToast.tone === 'gold' ? <Award className="h-5 w-5" /> : <XCircle className="h-5 w-5" />}
+              </span>
+              <p className={`max-w-xs text-sm font-extrabold leading-snug ${medalToast.tone === 'gold' ? 'text-amber-900' : 'text-rose-900'}`}>
+                {medalToast.text}
+              </p>
+            </div>
+          </div>
+        )}
 
         {/* body */}
         <div className="flex-1 overflow-y-auto p-4 md:p-6">
@@ -575,16 +607,6 @@ export default function RecordModal({ kase, onTeamBlockOpen, onClose, onFinish }
                 {diagPick !== null && (
                   <p className={`mt-2 rounded-2xl p-3.5 text-sm ${kase.diagnosis[diagPick].correct ? 'bg-emerald-50 text-emerald-900 ring-1 ring-emerald-200' : 'bg-rose-50 text-rose-900 ring-1 ring-rose-200'}`}>
                     {kase.diagnosis[diagPick].feedback}
-                  </p>
-                )}
-                {diagPick !== null && !kase.diagnosis[diagPick].correct && diagTries < MAX_TRIES && (
-                  <p className="mt-2 rounded-2xl bg-amber-50 p-3.5 text-sm text-amber-900 ring-1 ring-amber-200">
-                    {kase.diagnosis[diagPick].feedback} <strong>Tentativas restantes: {MAX_TRIES - diagTries}.</strong>
-                  </p>
-                )}
-                {diagFailed && (
-                  <p className="mt-2 rounded-2xl bg-rose-50 p-3.5 text-sm text-rose-900 ring-1 ring-rose-200">
-                    Você esgotou as 3 tentativas (-10 pts). O diagnóstico esperado era: <strong>{kase.diagnosis[correctIdx].text}</strong>. {kase.diagnosis[correctIdx].feedback}
                   </p>
                 )}
               </div>

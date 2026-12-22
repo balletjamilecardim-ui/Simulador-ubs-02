@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { TeamProfessionalId } from '@/types';
 import type { UbsState, TeamTaskRecord } from '@/state/ubsState';
-import { ACHIEVEMENTS, PROFESSIONALS, professionalOf, attendedCaseIds, uid, logEntry, similarTaskTexts, SITUATION_META, followSituationOf, problemOf, needsReevaluation } from '@/state/ubsState';
+import { ACHIEVEMENTS, PROFESSIONALS, professionalOf, attendedCaseIds, uid, logEntry, similarTaskTexts, SITUATION_META, followSituationOf, problemOf, needsReevaluation, awardTeamwork, TEAMWORK_MEDAL, teamworkMedalInfo } from '@/state/ubsState';
 import type { FollowSituation, EvolutionRecord } from '@/state/ubsState';
 import { CASES, getCase } from '@/gameData';
 import {
@@ -121,12 +121,16 @@ export function TeamPanel({ state, update }: PanelProps) {
   const completeTask = (t: TeamTaskRecord) => {
     const now = new Date().toISOString();
     const result = resultFor(t.text);
-    update((prev) => ({
-      ...prev,
-      teamTasks: prev.teamTasks.map((x) => (x.id === t.id ? { ...x, status: 'concluída', result, doneAt: now } : x)),
-      pc: prev.pc + 1,
-      log: [logEntry('registro', `Tarefa concluída (${professionalOf(t.professional).role}): ${t.text} — registrado no histórico do paciente.`), ...prev.log],
-    }));
+    update((prev) => {
+      // medalha Trabalho em Equipe: encaminhamento adequado executado (uma única vez por tarefa)
+      const award = awardTeamwork(prev, `referral-done:${t.id}`, TEAMWORK_MEDAL.referralPoints);
+      return {
+        ...award.state,
+        teamTasks: award.state.teamTasks.map((x) => (x.id === t.id ? { ...x, status: 'concluída', result, doneAt: now } : x)),
+        pc: award.state.pc + 1,
+        log: [logEntry('registro', `Tarefa concluída (${professionalOf(t.professional).role}): ${t.text} — registrado no histórico do paciente.`), ...award.state.log],
+      };
+    });
     setActiveTask(null);
     setSimpleConfirm(null);
     setStepDone(new Set());
@@ -159,14 +163,18 @@ export function TeamPanel({ state, update }: PanelProps) {
       return;
     }
     const patientName = getCase(caseId).name;
-    update((prev) => ({
-      ...prev,
-      teamTasks: [
-        { id: uid(), caseId, patientName, professional: taskPro as TeamProfessionalId, text, reason, origin: 'manual', status: 'pendente', at: new Date().toISOString() },
-        ...prev.teamTasks,
-      ],
-      log: [logEntry('registro', `Solicitação manual a ${professionalOf(taskPro as TeamProfessionalId).role} para ${patientName.split(' ')[0]}: ${text} — motivo: ${reason}`), ...prev.log],
-    }));
+    update((prev) => {
+      // medalha Trabalho em Equipe: encaminhar corretamente um profissional para acompanhar paciente
+      const award = awardTeamwork(prev, `referral:${caseId}|${taskPro}|${text}`, TEAMWORK_MEDAL.referralPoints);
+      return {
+        ...award.state,
+        teamTasks: [
+          { id: uid(), caseId, patientName, professional: taskPro as TeamProfessionalId, text, reason, origin: 'manual', status: 'pendente', at: new Date().toISOString() },
+          ...award.state.teamTasks,
+        ],
+        log: [logEntry('registro', `Solicitação manual a ${professionalOf(taskPro as TeamProfessionalId).role} para ${patientName.split(' ')[0]}: ${text} — motivo: ${reason}`), ...award.state.log],
+      };
+    });
     setTaskText('');
     setTaskReason('');
     setCaseId('');
@@ -863,7 +871,9 @@ export function RecordsPanel({ state, update }: PanelProps) {
 }
 
 // ===== Progressão e conquistas =====
-export function ProgressPanel({ state }: PanelProps) {
+export function ProgressPanel({ state, teamwork }: PanelProps & { teamwork?: { points: number; goal: number; unlocked: boolean } }) {
+  const tw = teamwork ?? { points: state.teamworkPoints ?? 0, goal: TEAMWORK_MEDAL.goal, unlocked: (state.teamworkPoints ?? 0) >= TEAMWORK_MEDAL.goal };
+  const twPct = Math.min(100, Math.round((tw.points / tw.goal) * 100));
   return (
     <div className="mx-auto w-full max-w-3xl space-y-4 p-3 md:p-4">
       <PanelShell icon={Award} title="Conquistas desbloqueadas">
@@ -882,6 +892,25 @@ export function ProgressPanel({ state }: PanelProps) {
               </div>
             );
           })}
+        </div>
+      </PanelShell>
+      {/* Medalha Trabalho em Equipe: progresso único das ações de equipe */}
+      <PanelShell icon={Users} title="Medalha Trabalho em Equipe">
+        <div className={`rounded-2xl p-4 ring-1 ${tw.unlocked ? 'bg-amber-50 ring-amber-200' : 'bg-teal-50 ring-teal-100'}`}>
+          <div className="flex items-center justify-between gap-2">
+            <p className={`text-sm font-extrabold ${tw.unlocked ? 'text-amber-800' : 'text-teal-800'}`}>
+              {tw.unlocked ? 'Medalha desbloqueada: Trabalho em Equipe!' : 'Trabalho em Equipe'}
+            </p>
+            <span className="rounded-full bg-white px-3 py-1 text-xs font-extrabold text-slate-600 ring-1 ring-slate-200 tabular-nums">
+              {tw.points}/{tw.goal} pts
+            </span>
+          </div>
+          <div className="mt-2.5 h-2.5 w-full overflow-hidden rounded-full bg-white ring-1 ring-slate-200">
+            <div className={`h-full rounded-full transition-all duration-500 ${tw.unlocked ? 'bg-gradient-to-r from-amber-300 to-yellow-400' : 'bg-gradient-to-r from-teal-400 to-emerald-400'}`} style={{ width: `${twPct}%` }} />
+          </div>
+          <p className="mt-2 text-xs text-slate-500 leading-snug">
+            Consulte a enfermagem, a odontologia e o ACS durante os atendimentos e encaminhe corretamente profissionais para acompanhar pacientes na aba Equipe. Cada ação pontua uma única vez.
+          </p>
         </div>
       </PanelShell>
       <PanelShell icon={Flag} title="Progresso na carreira">

@@ -141,6 +141,8 @@ export interface UbsState {
   followUps: string[]; // caseIds em acompanhamento contínuo
   teamTasks: TeamTaskRecord[]; // tarefas da equipe multiprofissional
   achievements: string[];
+  teamworkPoints: number; // progresso da medalha Trabalho em Equipe
+  teamworkRewarded: string[]; // chaves das ações já pontuadas (evita recompensa duplicada)
   log: ActivityEntry[];
 }
 
@@ -162,6 +164,58 @@ export const ACHIEVEMENTS: { id: string; name: string; description: string }[] =
   { id: 'vigilancia-em-dia', name: 'Vigilância em dia', description: 'Conclua uma ficha de notificação.' },
   { id: 'educador-em-saude', name: 'Educador em saúde', description: 'Realize uma ação coletiva.' },
 ];
+
+// Medalha Trabalho em Equipe: consultar enfermeiro(a), dentista e ACS durante os
+// atendimentos e encaminhar corretamente atividades na aba Equipe. Uma única medalha
+// concentra todo o progresso; cada ação pontua uma única vez.
+export const TEAMWORK_MEDAL = {
+  id: 'trabalho-em-equipe',
+  name: 'Trabalho em Equipe',
+  goal: 60,
+  heardPoints: 10,
+  referralPoints: 10,
+} as const;
+
+export interface TeamworkMedalInfo {
+  points: number;
+  goal: number;
+  unlocked: boolean;
+}
+
+export function teamworkMedalInfo(state: UbsState): TeamworkMedalInfo {
+  const points = state.teamworkPoints ?? 0;
+  return { points, goal: TEAMWORK_MEDAL.goal, unlocked: points >= TEAMWORK_MEDAL.goal };
+}
+
+// Concede pontos da medalha uma única vez por chave de ação (id da ação).
+// Devolve o novo estado, quantos pontos entraram e se a medalha desbloqueou agora.
+export function awardTeamwork(
+  state: UbsState,
+  actionKey: string,
+  points: number,
+): { state: UbsState; gained: number; unlockedNow: boolean } {
+  const rewarded = state.teamworkRewarded ?? [];
+  if (rewarded.includes(actionKey) || points <= 0) return { state, gained: 0, unlockedNow: false };
+  const before = state.teamworkPoints ?? 0;
+  const after = before + points;
+  const wasUnlocked = before >= TEAMWORK_MEDAL.goal;
+  return {
+    state: {
+      ...state,
+      teamworkPoints: after,
+      teamworkRewarded: [...rewarded, actionKey],
+      achievements: after >= TEAMWORK_MEDAL.goal && !state.achievements.includes(TEAMWORK_MEDAL.id)
+        ? [...state.achievements, TEAMWORK_MEDAL.id]
+        : state.achievements,
+      log: [
+        logEntry('conquista', `Trabalho em Equipe: +${points} pts${after >= TEAMWORK_MEDAL.goal && !wasUnlocked ? ' — medalha desbloqueada!' : ''}`),
+        ...state.log,
+      ],
+    },
+    gained: points,
+    unlockedNow: after >= TEAMWORK_MEDAL.goal && !wasUnlocked,
+  };
+}
 
 export function uid(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -188,6 +242,8 @@ export function defaultUbsState(): UbsState {
     followUps: [],
     teamTasks: [],
     achievements: [],
+    teamworkPoints: 0,
+    teamworkRewarded: [],
     log: [],
   };
 }

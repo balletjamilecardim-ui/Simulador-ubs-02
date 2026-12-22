@@ -85,6 +85,14 @@ export default function RecordModal({ kase, onTeamBlockOpen, onClose, onFinish }
   const [diagTries, setDiagTries] = useState(0);
   const MAX_TRIES = 3;
   const [orientPick, setOrientPick] = useState<number | null>(null);
+  const [teamBlockNotice, setTeamBlockNotice] = useState<string | null>(null);
+  const [penaltyNotice, setPenaltyNotice] = useState<string[]>([]);
+
+  // mensagens e regras da medalha Trabalho em Equipe
+  const TEAMWORK_BLOCK_MSG = 'Sabia que existem outras salas além da sua? Os profissionais lá dentro até respondem quando você chama e sabem acolher e resolver problemas. Volte e peça ajuda!';
+  const TEAMWORK_CONGRATS_MSG = 'Você provou que o médico da família brilha muito mais quando joga em time. Parabéns por estar construindo vínculos!';
+  const requiredBlocks = ['triagem', 'acs', ...(kase.dental ? ['dental'] : [])];
+  const allTeamHeard = requiredBlocks.every((b) => openBlocks.has(b));
 
   const done = diagPick !== null && condPick !== null;
   const correctAll = done && kase.diagnosis[diagPick!].correct && kase.conduct[condPick!].correct;
@@ -165,6 +173,12 @@ export default function RecordModal({ kase, onTeamBlockOpen, onClose, onFinish }
   };
 
   const finish = () => {
+    // bloqueia a finalização se as mensagens dos profissionais não foram abertas
+    if (!allTeamHeard) {
+      setTeamBlockNotice(TEAMWORK_BLOCK_MSG);
+      return;
+    }
+    setTeamBlockNotice(null);
     const { criteria, finalScore } = evaluate();
     const summary: CaseSummary = {
       problem: kase.complaint,
@@ -187,10 +201,22 @@ export default function RecordModal({ kase, onTeamBlockOpen, onClose, onFinish }
         const next = t + 1;
         if (next >= MAX_TRIES) {
           setDiagPick(correctIdx);
-          setScore((s) => Math.max(0, s - 10));
+          // desconto único por decisão: diagnóstico incorreto
+          setScore((s) => Math.max(0, s - 30));
+          setPenaltyNotice((p) => [...p, 'Diagnóstico incorreto: -30 pontos.']);
         }
         return next;
       });
+    }
+  };
+
+  const pickConduct = (i: number) => {
+    if (condPick !== null) return;
+    setCondPick(i);
+    if (!kase.conduct[i].correct) {
+      // desconto único por decisão: conduta incorreta
+      setScore((s) => Math.max(0, s - 30));
+      setPenaltyNotice((p) => [...p, 'Conduta incorreta: -30 pontos.']);
     }
   };
 
@@ -246,6 +272,13 @@ export default function RecordModal({ kase, onTeamBlockOpen, onClose, onFinish }
 
         {/* body */}
         <div className="flex-1 overflow-y-auto p-4 md:p-6">
+          {/* aviso: tentou finalizar sem consultar as mensagens da equipe */}
+          {teamBlockNotice && (
+            <div className="mb-4 flex items-start justify-between gap-3 rounded-2xl bg-amber-50 p-4 ring-2 ring-amber-300">
+              <p className="text-sm font-bold text-amber-900 leading-relaxed">{teamBlockNotice}</p>
+              <button onClick={() => setTeamBlockNotice(null)} aria-label="Fechar aviso" className="shrink-0 rounded-full bg-amber-200/70 px-2.5 py-1 text-xs font-extrabold text-amber-800 transition hover:bg-amber-200">OK</button>
+            </div>
+          )}
           {/* RESUMO */}
           {tab === 'resumo' && (
             <div className="space-y-4">
@@ -570,7 +603,7 @@ export default function RecordModal({ kase, onTeamBlockOpen, onClose, onFinish }
                     return (
                       <button
                         key={i}
-                        onClick={() => setCondPick(i)}
+                        onClick={() => pickConduct(i)}
                         disabled={condPick !== null}
                         className={`w-full rounded-2xl border-2 px-4 py-3 text-left text-sm transition ${
                           show
@@ -603,9 +636,14 @@ export default function RecordModal({ kase, onTeamBlockOpen, onClose, onFinish }
               </div>
 
               {done && (
-                <p className="rounded-2xl bg-teal-50 p-3.5 text-sm font-bold text-teal-800 ring-1 ring-teal-200">
-                  Diagnóstico e conduta registrados. Vá para a aba <strong>Orientações</strong> para conversar com o(a) paciente e finalizar o atendimento.
-                </p>
+                <>
+                  <p className="rounded-2xl bg-teal-50 p-3.5 text-sm font-bold text-teal-800 ring-1 ring-teal-200">
+                    Diagnóstico e conduta registrados. Vá para a aba <strong>Orientações</strong> para conversar com o(a) paciente e finalizar o atendimento.
+                  </p>
+                  {penaltyNotice.map((msg, i) => (
+                    <p key={i} className="rounded-2xl bg-rose-50 p-3.5 text-sm font-bold text-rose-900 ring-1 ring-rose-200">{msg}</p>
+                  ))}
+                </>
               )}
             </div>
           )}
@@ -657,6 +695,9 @@ export default function RecordModal({ kase, onTeamBlockOpen, onClose, onFinish }
               {/* FICHA SUS (se pendente, aparece aqui também) */}
               {done && kase.susForm && !susDone && (
                 <div className="rounded-3xl bg-white p-5 ring-2 ring-teal-300 shadow-sm">
+                  {allTeamHeard && (
+                    <p className="mb-3 rounded-2xl bg-emerald-50 p-3.5 text-sm font-bold text-emerald-900 ring-1 ring-emerald-200">{TEAMWORK_CONGRATS_MSG}</p>
+                  )}
                   <p className="text-xs font-extrabold uppercase tracking-wide text-teal-600 mb-3 flex items-center gap-1.5">
                     <ShieldCheck className="h-4 w-4" /> {kase.susForm.title} — preencha os 6 campos
                   </p>
@@ -729,6 +770,13 @@ export default function RecordModal({ kase, onTeamBlockOpen, onClose, onFinish }
                     <Award className="h-5 w-5 text-amber-500" />
                     <span className="text-sm font-extrabold text-slate-700">Pontuação final do atendimento: {finalEval.finalScore}/100</span>
                   </div>
+                  {penaltyNotice.length > 0 && (
+                    <div className="mt-3 space-y-1.5">
+                      {penaltyNotice.map((msg, i) => (
+                        <p key={i} className="rounded-2xl bg-rose-50 p-3.5 text-sm font-bold text-rose-900 ring-1 ring-rose-200">{msg}</p>
+                      ))}
+                    </div>
+                  )}
                   <button
                     onClick={finish}
                     className="mt-3 w-full rounded-2xl bg-gradient-to-r from-teal-400 to-emerald-400 hover:from-teal-500 hover:to-emerald-500 px-4 py-3 font-extrabold text-white transition active:scale-[0.98]"

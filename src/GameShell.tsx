@@ -1,13 +1,44 @@
 import { useState } from 'react';
 import type { NpcId } from '@/types';
+import type { UbsState } from '@/state/ubsState';
 import type { CaseCriteria, CaseSummary } from '@/RecordModal';
 import { useUbsState } from '@/state/useUbsState';
-import { CHRONIC_CASES, logEntry, uid, professionalOf, resetUbsState, attendedCaseIds } from '@/state/ubsState';
+import {
+  CHRONIC_CASES, logEntry, uid, professionalOf, resetUbsState, attendedCaseIds,
+  awardTeamwork, TEAMWORK_MEDAL, teamworkMedalInfo,
+} from '@/state/ubsState';
 import { getCase } from '@/gameData';
 import { Stethoscope, Users, UserRoundCheck, MapPin, Sparkles, NotebookText, Award, LogOut, UserRound, RotateCcw } from 'lucide-react';
 import GameScreen from '@/GameScreen';
 import OverviewPanel from '@/panels/OverviewPanel';
 import { TeamPanel, FollowUpPanel, TerritoryPanel, CollectiveActionsPanel, RecordsPanel, ProgressPanel } from '@/panels/AreaPanels';
+import { useEffect, useState } from 'react';
+
+// Mensagem exibida após consultar as mensagens dos três profissionais (enfermeira, ACS e dentista)
+const TEAMWORK_CONGRATS = 'Você provou que o médico da família brilha muito mais quando joga em time. Parabéns por estar construindo vínculos!';
+
+function TeamworkCongrats({ state }: { state: UbsState }) {
+  const [dismissed, setDismissed] = useState(false);
+  const heardAll = (['enfermeira', 'acs', 'dentista'] as const).every((n) => state.teamHeard.includes(n));
+  useEffect(() => {
+    if (!heardAll) setDismissed(false);
+  }, [heardAll]);
+  if (!heardAll || dismissed) return null;
+  return (
+    <div className="mx-auto w-full max-w-6xl px-3 pt-3">
+      <div className="flex items-start justify-between gap-3 rounded-2xl bg-emerald-50 p-4 ring-2 ring-emerald-300 shadow-sm">
+        <p className="text-sm font-bold text-emerald-900 leading-relaxed">{TEAMWORK_CONGRATS}</p>
+        <button
+          onClick={() => setDismissed(true)}
+          aria-label="Fechar mensagem"
+          className="shrink-0 rounded-full bg-emerald-200/70 px-2.5 py-1 text-xs font-extrabold text-emerald-800 transition hover:bg-emerald-200"
+        >
+          OK
+        </button>
+      </div>
+    </div>
+  );
+}
 
 type AreaId = 'atendimentos' | 'equipe' | 'vinculo' | 'territorio' | 'coletivas' | 'registros' | 'progressao' | 'resumo';
 
@@ -37,11 +68,22 @@ export default function GameShell({ doctor, onExit, userKey }: Props) {
     setConfirmReset(false);
   };
 
+  // consultou os três profissionais dentro do prontuário? (uma única vez por caso)
+  const heardAllForCase = (prev: UbsState, caseId: string) =>
+    (['enfermeira', 'acs', 'dentista'] as const).every((n) => prev.teamHeard.includes(n));
+
   const handleCaseFinished = (caseId: string, score: number, susConfirmed: boolean, criteria: CaseCriteria, summary: CaseSummary) => {
     const kase = getCase(caseId);
     const patientName = kase.name;
     const now = new Date().toISOString();
+    const heardAll = heardAllForCase(state, caseId);
     update((prev) => {
+      // medalha Trabalho em Equipe: consultar os três profissionais ao concluir um caso
+      let next: UbsState = prev;
+      if (heardAll) {
+        const award = awardTeamwork(next, `heard-all:${caseId}`, TEAMWORK_MEDAL.heardPoints);
+        next = award.state;
+      }
       const log = [...prev.log];
       const pendings = [...prev.pendings];
       const teamTasks = [...prev.teamTasks];
@@ -64,14 +106,14 @@ export default function GameShell({ doctor, onExit, userKey }: Props) {
       log.unshift(logEntry('atendimento', `${patientName}: atendimento concluído com pontuação ${score}/100.`));
 
       return {
-        ...prev,
+        ...next,
         // PC conforme a qualidade das decisões (até 5 por atendimento impecável)
-        pc: prev.pc + Math.round(score / 20),
+        pc: next.pc + Math.round(score / 20),
         attendances: [
           { id: uid(), caseId, patientName, score, susConfirmed, criteria, problem: summary.problem, diagnosis: summary.diagnosis, conduct: summary.conduct, at: now },
-          ...prev.attendances,
+          ...next.attendances,
         ],
-        followUps: needsFollowUp ? [...prev.followUps, caseId] : prev.followUps,
+        followUps: needsFollowUp ? [...next.followUps, caseId] : next.followUps,
         teamTasks,
         pendings,
         log,
@@ -171,6 +213,8 @@ export default function GameShell({ doctor, onExit, userKey }: Props) {
       )}
 
       <div className="flex flex-1 flex-col">
+        {/* mensagem pós-consulta aos três profissionais (uma vez por sessão de plantão) */}
+        <TeamworkCongrats state={state} />
         {area === 'atendimentos' && (
           <GameScreen
             key={`game-${attendedCaseIds(state).join(',')}`}
@@ -187,7 +231,7 @@ export default function GameShell({ doctor, onExit, userKey }: Props) {
         {area === 'territorio' && <TerritoryPanel state={state} update={update} />}
         {area === 'coletivas' && <CollectiveActionsPanel state={state} update={update} />}
         {area === 'registros' && <RecordsPanel state={state} update={update} />}
-        {area === 'progressao' && <ProgressPanel state={state} update={update} />}
+        {area === 'progressao' && <ProgressPanel state={state} update={update} teamwork={teamworkMedalInfo(state)} />}
         {area === 'resumo' && <OverviewPanel state={state} />}
       </div>
     </div>

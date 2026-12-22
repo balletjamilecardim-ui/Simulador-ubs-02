@@ -1,0 +1,62 @@
+@import url('https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800;900&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    font-family: 'Nunito', ui-rounded, system-ui, sans-serif;
+    -webkit-tap-highlight-color: transparent;
+    background-color: #f0f9f7;
+    color: #334155;
+  }
+}
+
+canvas {
+  touch-action: none;
+}
+
+/* Animações sutis dos personagens */
+@keyframes char-breathe {
+  0%, 100% { transform: scale(1) translateY(0); }
+  50% { transform: scale(1.02, 0.98) translateY(1px); }
+}
+@keyframes char-sway {
+  0%, 100% { transform: rotate(-1.6deg) translateY(0); }
+  50% { transform: rotate(1.6deg) translateY(-2px); }
+}
+@keyframes char-jump {
+  0% { transform: translateY(0); }
+  35% { transform: translateY(-14%) scale(1.04); }
+  100% { transform: translateY(0); }
+}
+.char-idle { animation: char-breathe 2.6s ease-in-out infinite; transform-origin: bottom center; }
+.char-walk { animation: char-sway 0.4s ease-in-out infinite; transform-origin: bottom center; }
+.char-jump { animation: char-jump 0.35s ease-out; transform-origin: bottom center; }
+
+/* Botões e menus Cartoon 2D */
+.btn-cartoon-shadow {
+  border: 3px solid #264653;
+  box-shadow: 0 3px 0 #264653;
+}
+
+.btn-cartoon {
+  border: 3px solid #264653;
+  border-radius: 1rem;
+  background: #2a9d8f;
+  color: #ffffff;
+  font-weight: 800;
+  box-shadow: 0 3px 0 #264653;
+  transition: transform 0.12s ease, box-shadow 0.12s ease, background 0.12s ease;
+}
+.btn-cartoon:hover { background: #23857a; transform: translateY(-1px); box-shadow: 0 4px 0 #264653; }
+.btn-cartoon:active { transform: translateY(2px); box-shadow: 0 1px 0 #264653; }
+.btn-cartoon:disabled { opacity: 0.55; box-shadow: 0 3px 0 #264653; transform: none; }
+
+.panel-cartoon {
+  border: 3px solid #264653;
+  border-radius: 1.25rem;
+  background: #ffffff;
+  box-shadow: 0 4px 0 #264653;
+}

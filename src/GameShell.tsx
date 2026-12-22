@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { NpcId } from '@/types';
 import type { UbsState } from '@/state/ubsState';
 import type { CaseCriteria, CaseSummary } from '@/RecordModal';
@@ -12,7 +12,6 @@ import { Stethoscope, Users, UserRoundCheck, MapPin, Sparkles, NotebookText, Awa
 import GameScreen from '@/GameScreen';
 import OverviewPanel from '@/panels/OverviewPanel';
 import { TeamPanel, FollowUpPanel, TerritoryPanel, CollectiveActionsPanel, RecordsPanel, ProgressPanel } from '@/panels/AreaPanels';
-import { useEffect, useState } from 'react';
 
 // Mensagem exibida após consultar as mensagens dos três profissionais (enfermeira, ACS e dentista)
 const TEAMWORK_CONGRATS = 'Você provou que o médico da família brilha muito mais quando joga em time. Parabéns por estar construindo vínculos!';

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { TeamProfessionalId } from '@/types';
-import type { UbsState, TeamTaskRecord, VisitDemandRecord } from '@/state/ubsState';
-import { ACHIEVEMENTS, PROFESSIONALS, professionalOf, attendedCaseIds, uid, logEntry, similarTaskTexts, SITUATION_META, followSituationOf, problemOf, needsReevaluation, awardTeamwork, TEAMWORK_MEDAL, teamworkMedalInfo } from '@/state/ubsState';
+import { ACHIEVEMENTS, PROFESSIONALS, professionalOf, attendedCaseIds, uid, logEntry, similarTaskTexts, SITUATION_META, followSituationOf, problemOf, needsReevaluation, awardTeamwork, TEAMWORK_MEDAL, teamworkMedalInfo, collectiveSuggestions, collectiveActionStatus } from '@/state/ubsState';
+import type { UbsState, TeamTaskRecord, VisitDemandRecord, CollectivePlanRecord, CollectiveSuggestion } from '@/state/ubsState';
 import type { FollowSituation, EvolutionRecord } from '@/state/ubsState';
 import { CASES, getCase } from '@/gameData';
 import {
@@ -124,13 +124,39 @@ export function TeamPanel({ state, update }: PanelProps) {
     update((prev) => {
       // medalha Trabalho em Equipe: encaminhamento adequado executado (uma única vez por tarefa)
       const award = awardTeamwork(prev, `referral-done:${t.id}`, TEAMWORK_MEDAL.referralPoints);
-      return {
+      let next: UbsState = {
         ...award.state,
         teamTasks: award.state.teamTasks.map((x) => (x.id === t.id ? { ...x, status: 'concluída', result, doneAt: now } : x)),
         pc: award.state.pc + 1,
         log: [logEntry('registro', `Tarefa concluída (${professionalOf(t.professional).role}): ${t.text} — registrado no histórico do paciente.`), ...award.state.log],
       };
-    });
+      // Passo 6: tarefa vinculada a uma ação coletiva atualiza a ação automaticamente, sem confirmação duplicada
+      if (t.actionId) {
+        const plan = next.collectivePlans.find((p) => p.id === t.actionId);
+        if (plan && plan.status !== 'realizada') {
+          const linked = next.teamTasks.filter((x) => plan.taskIds.includes(x.id));
+          if (linked.length > 0 && linked.every((x) => x.status === 'concluída')) {
+            const execution = {
+              theme: plan.title,
+              guidance: 'Orientações realizadas pelos profissionais responsáveis durante as atividades da ação.',
+              audience: plan.audience,
+              results: result,
+              at: now,
+            };
+            next = {
+              ...next,
+              collectivePlans: next.collectivePlans.map((p) => (p.id === plan.id ? { ...p, status: 'realizada' as const, execution, doneAt: now } : p)),
+              collectiveActions: [{ id: uid(), kind: plan.activityType, note: `${plan.title} — ${result}`, at: now }, ...next.collectiveActions],
+              notes: [{ id: uid(), text: `Ação coletiva realizada — ${plan.title} (${plan.activityType}). Objetivo: ${plan.objective} Público: ${plan.audience} Resultados: ${result}`, at: now }, ...next.notes],
+              log: [logEntry('acao', `Ação coletiva realizada: ${plan.title}. Registrada na caderneta da unidade.`), ...next.log],
+            };
+          } else if (plan.status === 'planejada') {
+            next = { ...next, collectivePlans: next.collectivePlans.map((p) => (p.id === plan.id ? { ...p, status: 'em andamento' as const } : p)) };
+          }
+        }
+      }
+      return next;
+    }));
     setActiveTask(null);
     setSimpleConfirm(null);
     setStepDone(new Set());
@@ -141,6 +167,9 @@ export function TeamPanel({ state, update }: PanelProps) {
     update((prev) => ({
       ...prev,
       teamTasks: prev.teamTasks.map((x) => (x.id === t.id && x.status === 'pendente' ? { ...x, status: 'em andamento' } : x)),
+      collectivePlans: t.actionId
+        ? prev.collectivePlans.map((p) => (p.id === t.actionId && p.status === 'planejada' ? { ...p, status: 'em andamento' as const } : p))
+        : prev.collectivePlans,
       log: [logEntry('registro', `Tarefa em andamento (${professionalOf(t.professional).role}): ${t.text}`), ...prev.log],
     }));
     setStepDone(new Set());
@@ -855,44 +884,285 @@ export function TerritoryPanel({ state, update }: PanelProps) {
   );
 }
 
-// ===== Ações coletivas =====
+// ===== Passo 6 — Central de ações coletivas e promoção da saúde =====
+const ACTIVITY_TYPES = ['Grupo de educação em saúde', 'Roda de conversa', 'Campanha no território', 'Oficina prática', 'Mutirão', 'Reunião de equipe'];
+
+const STATUS_TONE: Record<string, string> = {
+  planejada: 'bg-sky-100 text-sky-700',
+  'em andamento': 'bg-amber-100 text-amber-700',
+  realizada: 'bg-emerald-100 text-emerald-700',
+};
+
 export function CollectiveActionsPanel({ state, update }: PanelProps) {
-  const [note, setNote] = useState('');
-  const addAction = () => {
-    const text = note.trim();
-    if (!text) return;
+  // planejamento aberto: sugestão sendo confirmada
+  const [planning, setPlanning] = useState<CollectiveSuggestion | null>(null);
+  const [planPros, setPlanPros] = useState<Set<string>>(new Set());
+  const [planType, setPlanType] = useState('');
+  // execução aberta: ação planejada sendo realizada (registro final da atividade)
+  const [executing, setExecuting] = useState<CollectivePlanRecord | null>(null);
+  const [execTheme, setExecTheme] = useState('');
+  const [execGuidance, setExecGuidance] = useState('');
+  const [execAudience, setExecAudience] = useState('');
+  const [execResults, setExecResults] = useState('');
+  const [showDone, setShowDone] = useState(false);
+
+  const suggestions = collectiveSuggestions(state);
+  const plans = state.collectivePlans ?? [];
+  const active = plans.filter((p) => p.status !== 'realizada');
+  const donePlans = plans.filter((p) => p.status === 'realizada');
+
+  const startPlanning = (s: CollectiveSuggestion) => {
+    setPlanning(s);
+    setPlanPros(new Set());
+    setPlanType('');
+  };
+
+  const togglePro = (pid: string) => {
+    setPlanPros((prev) => {
+      const next = new Set(prev);
+      if (next.has(pid)) next.delete(pid);
+      else next.add(pid);
+      return next;
+    });
+  };
+
+  const confirmPlan = () => {
+    if (!planning || planPros.size === 0 || !planType) return;
+    const now = new Date().toISOString();
+    const pros = Array.from(planPros) as TeamProfessionalId[];
+    update((prev) => {
+      const planId = uid();
+      // uma tarefa por profissional selecionado, respeitando as atribuições de cada categoria
+      const taskIds = pros.map(() => uid());
+      const newTasks: TeamTaskRecord[] = pros.map((pid, i) => ({
+        id: taskIds[i],
+        caseId: 'acao-coletiva',
+        patientName: planning.title,
+        professional: pid,
+        text: `Ação coletiva (${planType}): ${planning.title}`,
+        reason: planning.justification,
+        origin: 'automatica' as const,
+        status: 'pendente' as const,
+        actionId: planId,
+        at: now,
+      }));
+      const plan: CollectivePlanRecord = {
+        id: planId,
+        needKey: planning.needKey,
+        title: planning.title,
+        justification: planning.justification,
+        objective: planning.objective,
+        audience: planning.audience,
+        priority: planning.priority,
+        professionals: pros,
+        activityType: planType,
+        status: 'planejada',
+        taskIds,
+        at: now,
+      };
+      return {
+        ...prev,
+        teamTasks: [...newTasks, ...prev.teamTasks],
+        collectivePlans: [plan, ...prev.collectivePlans],
+        log: [logEntry('acao', `Ação coletiva planejada: ${planning.title} (${planType}) — responsáveis: ${pros.map((p) => professionalOf(p).role).join(', ')}.`), ...prev.log],
+      };
+    });
+    setPlanning(null);
+    setPlanPros(new Set());
+    setPlanType('');
+  };
+
+  // execução direta pela central (além do acompanhamento automático via tarefas da Equipe)
+  const openExecution = (p: CollectivePlanRecord) => {
+    setExecuting(p);
+    setExecTheme(p.title);
+    setExecGuidance('');
+    setExecAudience(p.audience);
+    setExecResults('');
+  };
+
+  const confirmExecution = () => {
+    if (!executing || !execTheme.trim() || !execResults.trim()) return;
+    const now = new Date().toISOString();
     update((prev) => ({
       ...prev,
-      collectiveActions: [{ id: uid(), kind: 'acao', note: text, at: new Date().toISOString() }, ...prev.collectiveActions],
-      log: [logEntry('acao', `Ação coletiva registrada: ${text}`), ...prev.log],
+      collectivePlans: prev.collectivePlans.map((p) =>
+        p.id === executing.id
+          ? {
+              ...p,
+              status: 'realizada' as const,
+              doneAt: now,
+              execution: { theme: execTheme.trim(), guidance: execGuidance.trim() || 'Orientações realizadas pela equipe durante a atividade.', audience: execAudience.trim() || p.audience, results: execResults.trim(), at: now },
+            }
+          : p,
+      ),
+      // tarefas vinculadas são concluídas junto, sem confirmação duplicada
+      teamTasks: prev.teamTasks.map((t) => (executing.taskIds.includes(t.id) && t.status !== 'concluída' ? { ...t, status: 'concluída' as const, result: execResults.trim(), doneAt: now } : t)),
+      collectiveActions: [{ id: uid(), kind: executing.activityType, note: `${executing.title} — ${execResults.trim()}`, at: now }, ...prev.collectiveActions],
+      notes: [{ id: uid(), text: `Ação coletiva realizada — ${executing.title} (${executing.activityType}). Objetivo: ${executing.objective} Público: ${execAudience.trim() || executing.audience} Resultados: ${execResults.trim()}`, at: now }, ...prev.notes],
+      log: [logEntry('acao', `Ação coletiva realizada: ${executing.title}. Registrada na caderneta da unidade.`), ...prev.log],
     }));
-    setNote('');
+    setExecuting(null);
   };
+
+  // ===== Tela de planejamento =====
+  if (planning) {
+    const validPros = PROFESSIONALS.filter((p) => p.id !== 'medico' && p.available);
+    return (
+      <div className="mx-auto w-full max-w-3xl space-y-4 p-3 md:p-4">
+        <PanelShell icon={Sparkles} title="Planejar ação coletiva">
+          <p className="text-lg font-extrabold text-slate-800">{planning.title}</p>
+          <div className="mt-3 space-y-2 text-sm text-slate-600">
+            <p className="rounded-xl bg-amber-50 px-3.5 py-2.5 ring-1 ring-amber-100"><strong>Justificativa:</strong> {planning.justification}</p>
+            <p className="rounded-xl bg-teal-50 px-3.5 py-2.5 ring-1 ring-teal-100"><strong>Objetivo:</strong> {planning.objective}</p>
+            <p className="rounded-xl bg-sky-50 px-3.5 py-2.5 ring-1 ring-sky-100"><strong>Público-alvo:</strong> {planning.audience}</p>
+            <p><span className={`rounded-full px-2.5 py-0.5 text-[10px] font-extrabold ${PRIORITY_META[planning.priority]}`}>prioridade {planning.priority}</span></p>
+          </div>
+          <p className="mt-4 mb-1.5 text-[11px] font-extrabold uppercase tracking-wide text-slate-400">Profissionais responsáveis (respeitando as atribuições de cada categoria)</p>
+          <div className="grid gap-1.5 sm:grid-cols-2">
+            {validPros.map((p) => (
+              <button
+                key={p.id}
+                onClick={() => togglePro(p.id)}
+                className={`rounded-xl px-3.5 py-2.5 text-left text-sm ring-1 transition ${planPros.has(p.id) ? 'bg-teal-50 ring-2 ring-teal-300' : 'bg-slate-50 ring-slate-200 hover:bg-teal-50/50'}`}
+              >
+                <span className="font-bold text-slate-700">{p.name}</span>
+                <span className="block text-xs text-slate-500">{p.role}: {p.duties}</span>
+              </button>
+            ))}
+          </div>
+          <p className="mt-4 mb-1.5 text-[11px] font-extrabold uppercase tracking-wide text-slate-400">Tipo de atividade</p>
+          <select value={planType} onChange={(e) => setPlanType(e.target.value)} className="w-full rounded-xl bg-slate-50 px-3 py-2.5 text-sm text-slate-700 ring-1 ring-slate-200 focus:outline-teal-400">
+            <option value="">Selecione...</option>
+            {ACTIVITY_TYPES.map((t) => <option key={t}>{t}</option>)}
+          </select>
+          <div className="mt-4 flex gap-2">
+            <button onClick={confirmPlan} disabled={planPros.size === 0 || !planType} className={`btn-cartoon flex-1 px-4 py-2.5 text-sm ${planPros.size === 0 || !planType ? 'opacity-40 cursor-not-allowed' : ''}`}>
+              Confirmar planejamento
+            </button>
+            <button onClick={() => setPlanning(null)} className="rounded-2xl bg-slate-100 px-4 py-2.5 text-sm font-extrabold text-slate-500 hover:bg-slate-200 transition">Cancelar</button>
+          </div>
+        </PanelShell>
+      </div>
+    );
+  }
+
+  // ===== Tela de execução (registro final da atividade) =====
+  if (executing) {
+    const pros = executing.professionals.map((p) => professionalOf(p).role).join(', ');
+    return (
+      <div className="mx-auto w-full max-w-3xl space-y-4 p-3 md:p-4">
+        <PanelShell icon={PlayCircle} title="Executar ação coletiva">
+          <p className="text-lg font-extrabold text-slate-800">{executing.title}</p>
+          <p className="mt-1 text-xs text-slate-500">Profissionais envolvidos: <strong>{pros}</strong></p>
+          <div className="mt-3 space-y-2">
+            <label className="block">
+              <span className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-slate-400">Tema abordado</span>
+              <input value={execTheme} onChange={(e) => setExecTheme(e.target.value)} className="w-full rounded-xl bg-slate-50 px-3 py-2.5 text-sm text-slate-700 ring-1 ring-slate-200 focus:outline-teal-400" />
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-slate-400">Orientações realizadas</span>
+              <textarea value={execGuidance} onChange={(e) => setExecGuidance(e.target.value)} rows={2} placeholder="Ex.: orientação sobre higiene, uso de medicação, prevenção..." className="w-full resize-none rounded-xl bg-slate-50 px-3 py-2.5 text-sm text-slate-700 ring-1 ring-slate-200 focus:outline-teal-400" />
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-slate-400">Público participante</span>
+              <input value={execAudience} onChange={(e) => setExecAudience(e.target.value)} className="w-full rounded-xl bg-slate-50 px-3 py-2.5 text-sm text-slate-700 ring-1 ring-slate-200 focus:outline-teal-400" />
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-slate-400">Resultados alcançados</span>
+              <textarea value={execResults} onChange={(e) => setExecResults(e.target.value)} rows={2} placeholder="Ex.: 12 participantes; 5 focos eliminados; grupo agendado..." className="w-full resize-none rounded-xl bg-slate-50 px-3 py-2.5 text-sm text-slate-700 ring-1 ring-slate-200 focus:outline-teal-400" />
+            </label>
+          </div>
+          <div className="mt-4 flex gap-2">
+            <button onClick={confirmExecution} disabled={!execTheme.trim() || !execResults.trim()} className={`btn-cartoon flex-1 px-4 py-2.5 text-sm ${!execTheme.trim() || !execResults.trim() ? 'opacity-40 cursor-not-allowed' : ''}`}>
+              Concluir ação
+            </button>
+            <button onClick={() => setExecuting(null)} className="rounded-2xl bg-slate-100 px-4 py-2.5 text-sm font-extrabold text-slate-500 hover:bg-slate-200 transition">Voltar</button>
+          </div>
+        </PanelShell>
+      </div>
+    );
+  }
+
+  // ===== Central: sugestões + planejadas/em andamento + realizadas =====
+  const PlanCard = ({ p }: { p: CollectivePlanRecord }) => {
+    const liveStatus = collectiveActionStatus(state, p);
+    const linked = (state.teamTasks ?? []).filter((t) => p.taskIds.includes(t.id));
+    return (
+      <div className="rounded-2xl bg-white p-3.5 ring-1 ring-slate-200 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className={`rounded-full px-2.5 py-0.5 text-[10px] font-extrabold ${PRIORITY_META[p.priority]}`}>prioridade {p.priority}</span>
+          <span className={`rounded-full px-2.5 py-0.5 text-[10px] font-extrabold ${STATUS_TONE[liveStatus] ?? 'bg-slate-100 text-slate-500'}`}>{liveStatus}</span>
+        </div>
+        <p className="mt-2 text-sm font-extrabold text-slate-700">{p.title}</p>
+        <p className="mt-0.5 text-xs text-slate-500">{p.activityType} — {p.audience}</p>
+        <p className="mt-1 text-xs text-slate-500"><strong>Objetivo:</strong> {p.objective}</p>
+        <p className="mt-1 text-xs text-slate-500"><strong>Justificativa:</strong> {p.justification}</p>
+        <p className="mt-1 text-xs text-slate-500"><strong>Responsáveis:</strong> {p.professionals.map((pr) => professionalOf(pr).role).join(', ')}</p>
+        {linked.length > 0 && (
+          <p className="mt-1 text-xs text-slate-500">
+            Tarefas na Equipe: {linked.filter((t) => t.status === 'concluída').length}/{linked.length} concluída(s) — o andamento da ação acompanha as tarefas automaticamente.
+          </p>
+        )}
+        {p.execution && (
+          <div className="mt-2 rounded-xl bg-emerald-50 px-3.5 py-2.5 ring-1 ring-emerald-100">
+            <p className="text-xs font-extrabold text-emerald-700">Registro da execução</p>
+            <p className="text-xs text-slate-600"><strong>Tema:</strong> {p.execution.theme}</p>
+            {p.execution.guidance && <p className="text-xs text-slate-600"><strong>Orientações:</strong> {p.execution.guidance}</p>}
+            <p className="text-xs text-slate-600"><strong>Público:</strong> {p.execution.audience}</p>
+            <p className="text-xs text-slate-600"><strong>Resultados:</strong> {p.execution.results}</p>
+          </div>
+        )}
+        {liveStatus !== 'realizada' && (
+          <button onClick={() => openExecution(p)} className="btn-cartoon mt-2.5 w-full px-4 py-2 text-xs">
+            Executar ação (registrar atividade)
+          </button>
+        )}
+      </div>
+    );
+  };
+
   return (
     <div className="mx-auto w-full max-w-3xl space-y-4 p-3 md:p-4">
-      <PanelShell icon={Sparkles} title="Ações coletivas da unidade">
-        <div className="mb-3 flex gap-2">
-          <input
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-            placeholder="Registrar ação coletiva (ex.: grupo de puericultura, mutirão de limpeza)..."
-            className="w-full rounded-xl bg-slate-50 px-3.5 py-2.5 text-sm text-slate-700 ring-1 ring-slate-200 focus:outline-teal-400"
-          />
-          <button onClick={addAction} className="btn-cartoon flex shrink-0 items-center gap-1.5 px-4 py-2.5 text-sm">
-            <Plus className="h-4 w-4" /> Registrar
-          </button>
-        </div>
-        {state.collectiveActions.length === 0 ? (
-          <Empty text="Nenhuma ação coletiva registrada ainda." />
+      <PanelShell icon={Sparkles} title="Necessidades coletivas identificadas (sugestões do sistema)">
+        <p className="mb-2.5 text-xs text-slate-500">Sugestões geradas a partir dos atendimentos, do acompanhamento e do território. Planeje apenas as que julgar prioritárias — nenhuma é obrigatória.</p>
+        {suggestions.length === 0 ? (
+          <Empty text="Nenhuma nova necessidade coletiva identificada nos dados atuais." />
         ) : (
-          <div className="space-y-1.5">
-            {state.collectiveActions.map((a) => (
-              <div key={a.id} className="rounded-xl bg-amber-50 px-3.5 py-2.5 text-sm text-amber-900 ring-1 ring-amber-100">
-                <Sparkles className="mr-1.5 inline h-3.5 w-3.5 text-amber-500" />
-                {a.note}
+          <div className="space-y-2">
+            {suggestions.map((s) => (
+              <div key={s.needKey} className="rounded-2xl bg-slate-50 p-3.5 ring-1 ring-slate-200">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-sm font-extrabold text-slate-700">{s.title}</p>
+                  <span className={`rounded-full px-2.5 py-0.5 text-[10px] font-extrabold ${PRIORITY_META[s.priority]}`}>prioridade {s.priority}</span>
+                </div>
+                <p className="mt-1 text-xs text-slate-600"><strong>Justificativa:</strong> {s.justification}</p>
+                <p className="mt-0.5 text-xs text-slate-600"><strong>Público-alvo:</strong> {s.audience}</p>
+                <button onClick={() => startPlanning(s)} className="btn-cartoon mt-2 px-4 py-1.5 text-xs">
+                  Planejar ação
+                </button>
               </div>
             ))}
           </div>
+        )}
+      </PanelShell>
+
+      <PanelShell icon={Clock} title={`Planejadas e em andamento (${active.length})`}>
+        {active.length === 0 ? (
+          <Empty text="Nenhuma ação planejada ainda." />
+        ) : (
+          <div className="space-y-2">{active.map((p) => <PlanCard key={p.id} p={p} />)}</div>
+        )}
+      </PanelShell>
+
+      <PanelShell icon={CheckCircle2} title={`Realizadas (${donePlans.length})`}>
+        <button onClick={() => setShowDone((v) => !v)} className="mb-2 text-xs font-extrabold text-teal-600 hover:text-teal-700">
+          {showDone ? 'Ocultar histórico' : 'Ver histórico de ações realizadas'}
+        </button>
+        {!showDone ? null : donePlans.length === 0 ? (
+          <Empty text="Nenhuma ação coletiva realizada ainda." />
+        ) : (
+          <div className="space-y-2">{donePlans.map((p) => <PlanCard key={p.id} p={p} />)}</div>
         )}
       </PanelShell>
     </div>

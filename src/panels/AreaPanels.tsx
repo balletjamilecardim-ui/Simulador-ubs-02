@@ -156,7 +156,7 @@ export function TeamPanel({ state, update }: PanelProps) {
         }
       }
       return next;
-    }));
+    });
     setActiveTask(null);
     setSimpleConfirm(null);
     setStepDone(new Set());

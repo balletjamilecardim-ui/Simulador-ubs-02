@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { TeamProfessionalId } from '@/types';
-import type { UbsState, TeamTaskRecord } from '@/state/ubsState';
+import type { UbsState, TeamTaskRecord, VisitDemandRecord } from '@/state/ubsState';
 import { ACHIEVEMENTS, PROFESSIONALS, professionalOf, attendedCaseIds, uid, logEntry, similarTaskTexts, SITUATION_META, followSituationOf, problemOf, needsReevaluation, awardTeamwork, TEAMWORK_MEDAL, teamworkMedalInfo } from '@/state/ubsState';
 import type { FollowSituation, EvolutionRecord } from '@/state/ubsState';
 import { CASES, getCase } from '@/gameData';
@@ -734,6 +734,7 @@ export function FollowUpPanel({ state, update }: PanelProps) {
 export function TerritoryPanel({ state, update }: PanelProps) {
   const [note, setNote] = useState('');
   const [visitCase, setVisitCase] = useState('');
+  const [demandPro, setDemandPro] = useState<Record<string, string>>({}); // demandaId -> profissional escolhido
   const attended = attendedCaseIds(state);
   const addVisit = () => {
     const text = note.trim();
@@ -746,8 +747,79 @@ export function TerritoryPanel({ state, update }: PanelProps) {
     setNote('');
     setVisitCase('');
   };
+
+  // encaminha a demanda ao profissional escolhido: cria tarefa na aba Equipe e marca como encaminhada
+  const forwardDemand = (d: VisitDemandRecord) => {
+    const pro = demandPro[d.id];
+    if (!pro || pro === 'medico') return;
+    const patientName = d.patientName;
+    const taskText = `Visita domiciliar: ${d.reason}`;
+    const taskId = uid();
+    update((prev) => ({
+      ...prev,
+      teamTasks: [
+        { id: taskId, caseId: d.caseId, patientName, professional: pro as TeamProfessionalId, text: taskText, reason: d.reason, origin: 'automatica' as const, status: 'pendente' as const, at: new Date().toISOString() },
+        ...prev.teamTasks,
+      ],
+      visitDemands: prev.visitDemands.map((x) => (x.id === d.id ? { ...x, status: 'encaminhada', professional: pro as TeamProfessionalId, taskId } : x)),
+      log: [logEntry('registro', `Visita domiciliar de ${patientName.split(' ')[0]} encaminhada para ${professionalOf(pro as TeamProfessionalId).role}.`), ...prev.log],
+    }));
+    setDemandPro((prev) => ({ ...prev, [d.id]: '' }));
+  };
+
+  const demands = state.visitDemands ?? [];
   return (
     <div className="mx-auto w-full max-w-3xl space-y-4 p-3 md:p-4">
+      {/* demandas de visita identificadas automaticamente */}
+      <PanelShell icon={MapPin} title="Demandas de visita domiciliar">
+        <p className="mb-2.5 text-xs text-slate-500">Necessidades identificadas durante as consultas. Encaminhe ao profissional adequado para executar a visita.</p>
+        {demands.length === 0 ? (
+          <Empty text="Nenhuma demanda de visita pendente. Elas surgem automaticamente após consultas que identificam a necessidade." />
+        ) : (
+          <div className="space-y-2">
+            {demands.map((d) => {
+              const linked = d.taskId ? (state.teamTasks ?? []).find((t) => t.id === d.taskId) : undefined;
+              return (
+                <div key={d.id} className="rounded-2xl bg-white p-3.5 ring-1 ring-slate-200 shadow-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="rounded-full bg-sky-100 px-2.5 py-0.5 text-[10px] font-extrabold text-sky-700">Origem: {d.origin === 'consulta' ? 'consulta médica' : 'registro manual'}</span>
+                    <span className={`rounded-full px-2.5 py-0.5 text-[10px] font-extrabold ${d.status === 'pendente' ? 'bg-amber-100 text-amber-700' : d.status === 'encaminhada' ? 'bg-sky-100 text-sky-700' : 'bg-emerald-100 text-emerald-700'}`}>{d.status}</span>
+                  </div>
+                  <p className="mt-2 text-sm font-extrabold text-slate-700">Paciente: {d.patientName}</p>
+                  <p className="mt-0.5 text-sm text-slate-600"><strong>Motivo:</strong> {d.reason}</p>
+                  {d.status === 'pendente' && (
+                    <div className="mt-2.5 flex flex-wrap gap-2">
+                      <select
+                        value={demandPro[d.id] ?? ''}
+                        onChange={(e) => setDemandPro((prev) => ({ ...prev, [d.id]: e.target.value }))}
+                        className="flex-1 min-w-40 rounded-xl bg-slate-50 px-3 py-2 text-sm text-slate-700 ring-1 ring-slate-200 focus:outline-teal-400"
+                      >
+                        <option value="">Encaminhar para...</option>
+                        {PROFESSIONALS.filter((p) => p.id !== 'medico' && p.available).map((p) => (
+                          <option key={p.id} value={p.id}>{p.name} — {p.role}</option>
+                        ))}
+                      </select>
+                      <button
+                        onClick={() => forwardDemand(d)}
+                        disabled={!demandPro[d.id] || demandPro[d.id] === 'medico'}
+                        className={`btn-cartoon px-4 py-2 text-xs ${!demandPro[d.id] || demandPro[d.id] === 'medico' ? 'opacity-40 cursor-not-allowed' : ''}`}
+                      >
+                        <Plus className="mr-1 inline h-3.5 w-3.5" /> Encaminhar
+                      </button>
+                    </div>
+                  )}
+                  {linked && (
+                    <p className="mt-2 rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-500 ring-1 ring-slate-100">
+                      Tarefa na central de {professionalOf(d.professional!).role}: {linked.status}. Conclua pela aba Equipe.
+                    </p>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </PanelShell>
+
       <PanelShell icon={MapPin} title="Visitas domiciliares realizadas">
         <div className="mb-3 grid gap-2 sm:grid-cols-2">
           <select value={visitCase} onChange={(e) => setVisitCase(e.target.value)} className="w-full rounded-xl bg-slate-50 px-3 py-2.5 text-sm text-slate-700 ring-1 ring-slate-200 focus:outline-teal-400">

@@ -104,6 +104,24 @@ export default function GameShell({ doctor, onExit, userKey }: Props) {
 
       log.unshift(logEntry('atendimento', `${patientName}: atendimento concluído com pontuação ${score}/100.`));
 
+      // demanda de visita domiciliar identificada na consulta (sem cadastro manual)
+      let visitDemands = [...next.visitDemands];
+      if (kase.homeVisitReason) {
+        const hasEquivalent = visitDemands.some((d) => d.caseId === caseId && d.reason === kase.homeVisitReason && d.status !== 'realizada');
+        if (!hasEquivalent) {
+          visitDemands.unshift({
+            id: uid(),
+            caseId,
+            patientName,
+            reason: kase.homeVisitReason,
+            origin: 'consulta',
+            status: 'pendente',
+            at: now,
+          });
+          log.unshift(logEntry('pendente', `Necessidade de visita domiciliar identificada na consulta de ${patientName.split(' ')[0]}: ${kase.homeVisitReason}`));
+        }
+      }
+
       return {
         ...next,
         // PC conforme a qualidade das decisões (até 5 por atendimento impecável)
@@ -114,6 +132,7 @@ export default function GameShell({ doctor, onExit, userKey }: Props) {
         ],
         followUps: needsFollowUp ? [...next.followUps, caseId] : next.followUps,
         teamTasks,
+        visitDemands,
         pendings,
         log,
       };

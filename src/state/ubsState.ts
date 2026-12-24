@@ -85,6 +85,19 @@ export interface VisitRecord {
   at: string;
 }
 
+ // Demanda de visita domiciliar identificada automaticamente (consulta médica) ou criada manualmente
+export interface VisitDemandRecord {
+  id: string;
+  caseId: string;
+  patientName: string;
+  reason: string;
+  origin: 'consulta' | 'manual';
+  status: 'pendente' | 'encaminhada' | 'realizada';
+  professional?: TeamProfessionalId; // para quem foi encaminhada
+  taskId?: string; // tarefa correspondente na aba Equipe
+  at: string;
+}
+
 // Faltosos marcados para busca ativa (caseIds)
 export interface NoShowRecord {
   id: string;
@@ -132,6 +145,7 @@ export interface UbsState {
   attendances: AttendanceRecord[];
   teamHeard: NpcId[];
   visits: VisitRecord[];
+  visitDemands: VisitDemandRecord[]; // demandas de visita domiciliar (pendências do território)
   noShows: NoShowRecord[]; // retornos perdidos — alimentam busca ativa e situação do paciente
   evolutions: EvolutionRecord[]; // evoluções registradas em retornos (melhora/persistência/piora)
   situations: Record<string, FollowSituation>; // caseId -> situação de acompanhamento
@@ -233,6 +247,7 @@ export function defaultUbsState(): UbsState {
     attendances: [],
     teamHeard: [],
     visits: [],
+    visitDemands: [],
     noShows: [],
     evolutions: [],
     situations: {},

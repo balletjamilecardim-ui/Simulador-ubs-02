@@ -82,6 +82,8 @@ export interface ClinicalCase {
   // Necessidades após o atendimento (tarefas para a equipe, com profissional responsável)
   needsReturn?: boolean;
   followUp?: string;
+  // Demanda de visita domiciliar identificada na consulta (gera pendência automática na aba Território)
+  homeVisitReason?: string;
   teamTasks?: { professional: TeamProfessionalId; task: string; complex?: boolean }[];
   susForm?: SusForm;
   // Respostas por pergunta individual (chave: "categoriaId:pergunta", valor: resposta)

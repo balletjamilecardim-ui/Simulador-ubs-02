@@ -189,6 +189,8 @@ export const CASES: ClinicalCase[] = [
       { text: 'Recomendar evitar sair de casa para não segurar a urina no trabalho', feedback: 'Incorreto. Restrição desnecessária; o foco é pausas para urinar e hidratação no trabalho.' },
     ],
     keyPhysical: [1, 5, 6],
+    // Cenário de teste: paciente acamada/dificuldade de locomoção — gera visita domiciliar automática
+    homeVisitReason: 'Paciente acamada e com dificuldade de locomoção — informações registradas durante a consulta médica.',
     teamTasks: [
       { professional: 'acs', task: 'Acionar vigilância sobre qualidade da água na Vila Nova' },
       { professional: 'enfermeiro', task: 'Educação em saúde sobre higiene e hidratação na consulta de enfermagem' },
